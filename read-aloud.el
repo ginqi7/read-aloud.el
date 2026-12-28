@@ -103,7 +103,9 @@ it; fall back to `default-directory'."
   (or read-aloud-listen-directory
       (let* ((prog (and (stringp read-aloud-listen-program)
                         read-aloud-listen-program))
-             (dir (and prog (file-name-directory (expand-file-name prog))))
+             (dir (and prog (file-name-directory
+                             (let ((f (expand-file-name prog)))
+                               (if (file-exists-p f) (file-truename f) f)))))
              found)
         (dotimes (_ 4)
           (when (and dir (not found)
