@@ -6,24 +6,25 @@
 
 * Overview
 
-Read Aloud is an Emacs package that provides live speech-to-text transcription. It captures microphone audio, detects voice activity automatically (starts on speech, stops on silence), and sends transcribed text to Emacs for fuzzy search integration.
+Read Aloud is an Emacs package for live speech-to-text with fuzzy search. It
+runs the [[https://github.com/dkaraush/tinyasr][tinyasr]]-based =listen= CLI (Rust) on the microphone, reads its
+line-oriented event stream, and drives [[https://github.com/ginqi7/fuzzy-search.el][fuzzy-search]] in the current buffer:
+unfinished text highlights live, finished text recenters the window.
 
 * Features
 
-- Voice activity detection: automatically starts recording when you speak and stops after silence
-- Multiple transcription backends:
-  - ~parakeet-mlx~: Local ASR for Apple Silicon (default)
-  - ~deepgram~: Cloud-based Deepgram API
-  - ~vosk~: Local offline using Vosk/Kaldi
-  - ~aliyun~: Alibaba Paraformer real-time API
-- Fuzzy search integration with Emacs buffers
-- Customizable notifications
+- Live speech recognition via the =listen= CLI (tinyasr, Silero VAD, punctuation and end-of-turn handling are built into the model / CLI)
+- ~PARTIAL~ records update fuzzy-search highlights live; ~COMMIT~ records recenter the window and show the final text
+- Optional log buffer recording every record printed by =listen=
+- Works in Chinese (~zh~) and in the languages of the English model (~en~, ~es~, ~it~, ~pt~)
+- Customizable notification command
 
 * Prerequisites
 
 - Emacs 27+
-- Python 3.13+
-- For ~parakeet-mlx~ backend: Apple Silicon Mac
+- The =listen= CLI on =executable-path= (or set ~read-aloud-listen-program~)
+- Model files in the =listen= working directory: =models/zh.tzf=, =models/en-es-it-pt.tzf=, =models/silero_vad.onnx=
+- [[https://github.com/ginqi7/fuzzy-search.el][fuzzy-search.el]]
 
 * Installation
 
@@ -39,31 +40,23 @@ Read Aloud is an Emacs package that provides live speech-to-text transcription. 
   (add-to-list 'load-path "~/.emacs.d/lisp/read-aloud")
 #+END_SRC
 
-** Install Python dependencies
-
-#+BEGIN_SRC sh
-  cd ~/.emacs.d/lisp/read-aloud
-  pip install -e .
-#+END_SRC
-
-Or use ~uv~:
-
-#+BEGIN_SRC sh
-  uv sync
-#+END_SRC
-
 ** Install Elisp dependencies
-
-Run the dependency script:
 
 #+BEGIN_SRC sh
   make solve-dependencies
 #+END_SRC
 
-Or manually install:
-- ~websocket~ ([[https://github.com/ahyatt/emacs-websocket][ahyatt/emacs-websocket]])
-- ~websocket-bridge~ ([[https://github.com/ginqi7/websocket-bridge][ginqi7/websocket-bridge]])
-- ~fuzzy-search~ ([[https://github.com/ginqi7/fuzzy-search.el][ginqi7/fuzzy-search.el]])
+Or manually install [[https://github.com/ginqi7/fuzzy-search.el][fuzzy-search.el]].
+
+** Build the listen CLI
+
+#+BEGIN_SRC sh
+  cargo build --release
+  # put the resulting `listen` binary on PATH
+  # models/en-es-it-pt.tzf, models/zh.tzf and models/silero_vad.onnx must exist
+#+END_SRC
+
+Make sure =listen= is on =executable-path=, or set ~read-aloud-listen-program~.
 
 * Configuration
 
@@ -73,14 +66,13 @@ Or manually install:
 
 ** Variables
 
-| Variable                              | Default           | Description                                              |
-|---------------------------------------+-------------------+----------------------------------------------------------|
-| ~read-aloud-python~                    | ~python3~           | Python interpreter path                                  |
-| ~read-aloud-transcription-backend~     | ~parakeet-mlx~      | Backend: ~parakeet-mlx~, ~deepgram~, ~vosk~, ~aliyun~ |
-| ~read-aloud-deepgram-api-key~          | ~""~                | Deepgram API key                                         |
-| ~read-aloud-aliyun-api-key~        | ~""~                | Alibaba Paraformer API key                               |
-| ~read-aloud-vosk-model-directory~      | ~nil~               | Path to Vosk model directory (for ~vosk~ backend)          |
-| ~read-aloud-notify-command~            | ~nil~               | Shell command for notifications                          |
+| Variable                      | Default                    | Description                                                    |
+|-------------------------------+----------------------------+----------------------------------------------------------------|
+| ~read-aloud-listen-program~   | ~(executable-find "listen")~ | Path to the =listen= CLI                                     |
+| ~read-aloud-listen-directory~ | ~nil~                      | Working directory for =listen=. When nil, look for a =models/= directory next to the program or up to 4 levels above it, else fall back to =default-directory= |
+| ~read-aloud-lang~             | ~"zh"~                     | Language code passed to =listen= (~zh~ uses =models/zh.tzf~, other codes =models/en-es-it-pt.tzf~) |
+| ~read-aloud-log-buffer~       | ~"*read-aloud-log*"~       | Buffer where every =listen= record (~PARTIAL~, ~COMMIT~, ~REPLACE~) is appended; nil disables logging |
+| ~read-aloud-notify-command~   | ~nil~                      | Shell command for notifications, =%s= is replaced by the message |
 
 ** Example Configuration
 
@@ -88,40 +80,41 @@ Or manually install:
   (use-package read-aloud
     :load-path "~/.emacs.d/lisp/read-aloud"
     :config
-    (setq read-aloud-python "/opt/homebrew/bin/python3")
-    ;; Use Deepgram for cloud transcription
-    (setq read-aloud-transcription-backend "deepgram")
-    (setq read-aloud-deepgram-api-key "your-api-key-here")
+    (setq read-aloud-listen-program "listen")
+    (setq read-aloud-lang "zh")
     ;; Optional: notify via macOS notification center
-    (setq read-aloud-notify-command "osascript -e 'display notification \"%s\"'"))
+    (setq read-aloud-notify-command "osascript -e 'display notification \"%s\"'")
+    (global-set-key (kbd "C-c r") #'read-aloud-toggle))
 #+END_SRC
 
 * Usage
 
-| Command                     | Keybinding (optional) | Description                          |
-|-----------------------------+-----------------------+--------------------------------------|
-| ~read-aloud-start~           |                       | Start the transcription backend      |
-| ~read-aloud-stop~            |                       | Stop the backend                     |
-| ~read-aloud-restart~         |                       | Restart and open log buffer          |
-| ~read-aloud-toggle~          |                       | Toggle recording state               |
+| Command                | Description                                         |
+|------------------------+-----------------------------------------------------|
+| ~read-aloud-start~     | Start listening                                     |
+| ~read-aloud-stop~      | Stop listening (interrupts =listen= so it flushes)  |
+| ~read-aloud-restart~   | Restart listening and show the =*read-aloud*= buffer |
+| ~read-aloud-toggle~    | Toggle listening, clearing previous highlights first |
 
 ** Workflow
 
-1. Start the service: ~M-x read-aloud-start~
-2. Toggle recording: ~M-x read-aloud-toggle~ (or bind to a key)
-3. Speak - recording starts automatically when voice is detected
-4. Stop speaking - recording stops after 0.5s of silence
-5. Transcription is sent to fuzzy search automatically
+1. Put point in the buffer you want to search.
+2. Run ~M-x read-aloud-toggle~ (or ~read-aloud-start~).
+3. Speak: partial results arriving from =listen= highlight matching text in the
+   current buffer as fuzzy search queries.
+4. When a sentence is committed, the window recenters on the match and the text
+   is shown in the echo area.
+5. Run ~M-x read-aloud-toggle~ again to stop; the final events are flushed.
+6. Inspect the raw event log with ~C-x b *read-aloud-log*~ (when
+   ~read-aloud-log-buffer~ is non-nil).
 
-* Development
+** listen protocol
 
-#+BEGIN_SRC sh
-  # Run tests
-  make test
-#+END_SRC
+The CLI is started as =listen --lines <lang>= and prints one record per line:
 
-* License
+#+BEGIN_EXAMPLE
+  PARTIAL<TAB>text   replaces the previous partial sentence (live highlights)
+  COMMIT<TAB>text    words that just became final (message + recenter)
+  REPLACE<TAB>text   replaces the whole session transcript (rare)
+#+END_EXAMPLE
 
-GPL-3.0-or-later
-
-* Footnotes
